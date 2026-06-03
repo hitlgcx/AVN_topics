@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>wild_visual_navigation_b2w</name>
+  <version>0.0.1</version>
+  <description>Unitree B2W adapter for Wild Visual Navigation — bridges SDK state/camera to WVN topics</description>
+  <maintainer email="hit.lgcx@gmail.com">hit.lgc</maintainer>
+  <license>BSD</license>
+
+  <depend>rclpy</depend>
+  <depend>geometry_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>cv_bridge</depend>
+  <depend>wild_visual_navigation_msgs_ros2</depend>
+  <depend>wild_visual_navigation_ros2</depend>
+
+  <depend>unitree_api</depend>
+  <!-- unitree_go and unitree_api must be sourced from unitree_ros2/cyclonedds_ws separately -->
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

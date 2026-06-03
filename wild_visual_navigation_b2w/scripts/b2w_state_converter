@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Convert Unitree B2W SportModeState + /cmd_vel to WVN RobotState + TwistStamped + TF odom→base_link."""
+import rclpy
+from rclpy.node import Node
+from geometry_msgs.msg import (
+    Twist, TwistStamped, Point, Quaternion, Vector3, TransformStamped,
+)
+from tf2_ros import TransformBroadcaster
+from wild_visual_navigation_msgs_ros2.msg import RobotState, CustomState
+
+try:
+    from unitree_go.msg import SportModeState
+    _UNITREE_AVAILABLE = True
+except ImportError:
+    _UNITREE_AVAILABLE = False
+
+_STATE_DIM = 13
+_STATE_LABELS = ["tx", "ty", "tz", "qx", "qy", "qz", "qw", "vx", "vy", "vz", "wx", "wy", "wz"]
+
+
+class B2WStateConverter(Node):
+    def __init__(self):
+        super().__init__("b2w_state_converter")
+        self._tf_broadcaster = TransformBroadcaster(self)
+
+        self._robot_state_pub = self.create_publisher(
+            RobotState, "/wild_visual_navigation_node/robot_state", 20
+        )
+        self._ref_twist_pub = self.create_publisher(
+            TwistStamped, "/wild_visual_navigation_node/reference_twist", 20
+        )
+
+        if _UNITREE_AVAILABLE:
+            self.create_subscription(
+                SportModeState, "lf/sportmodestate", self._state_callback, 20
+            )
+        else:
+            self.get_logger().error(
+                "unitree_go not found — source unitree_ros2/cyclonedds_ws/install/setup.bash first"
+            )
+
+        self.create_subscription(Twist, "/cmd_vel", self._cmd_vel_callback, 20)
+        self.get_logger().info("B2W state converter ready")
+
+    def _state_callback(self, msg):
+        stamp = self.get_clock().now().to_msg()
+
+        # Unitree quaternion order is (w, x, y, z); ROS uses (x, y, z, w)
+        q = msg.imu_state.quaternion
+        qx, qy, qz, qw = float(q[1]), float(q[2]), float(q[3]), float(q[0])
+
+        pos  = msg.position             # [x, y, z] in odom frame
+        vel  = msg.velocity             # [vx, vy, vz] in body frame
+        gyro = msg.imu_state.gyroscope  # [wx, wy, wz] in body frame (rad/s)
+
+        # Broadcast odom → base_link
+        tf_msg = TransformStamped()
+        tf_msg.header.stamp = stamp
+        tf_msg.header.frame_id = "odom"
+        tf_msg.child_frame_id = "base_link"
+        tf_msg.transform.translation.x = float(pos[0])
+        tf_msg.transform.translation.y = float(pos[1])
+        tf_msg.transform.translation.z = float(pos[2])
+        tf_msg.transform.rotation.x = qx
+        tf_msg.transform.rotation.y = qy
+        tf_msg.transform.rotation.z = qz
+        tf_msg.transform.rotation.w = qw
+        self._tf_broadcaster.sendTransform(tf_msg)
+
+        # Build RobotState
+        out = RobotState()
+        out.header.stamp = stamp
+        out.header.frame_id = "odom"
+
+        out.pose.header = out.header
+        out.pose.pose.position = Point(x=float(pos[0]), y=float(pos[1]), z=float(pos[2]))
+        out.pose.pose.orientation = Quaternion(x=qx, y=qy, z=qz, w=qw)
+
+        out.twist.header = out.header
+        out.twist.header.frame_id = "base_link"
+        out.twist.twist.linear = Vector3(x=float(vel[0]), y=float(vel[1]), z=float(vel[2]))
+        out.twist.twist.angular = Vector3(x=float(gyro[0]), y=float(gyro[1]), z=float(gyro[2]))
+
+        vs = CustomState()
+        vs.name = "vector_state"
+        vs.dim = _STATE_DIM
+        vs.labels = list(_STATE_LABELS)
+        vs.values = [0.0] * _STATE_DIM
+        vs.values[0] = float(pos[0])
+        vs.values[1] = float(pos[1])
+        vs.values[2] = float(pos[2])
+        vs.values[3] = qx
+        vs.values[4] = qy
+        vs.values[5] = qz
+        vs.values[6] = qw
+        vs.values[7] = float(vel[0])
+        vs.values[8] = float(vel[1])
+        vs.values[9] = float(vel[2])
+        vs.values[10] = float(gyro[0])
+        vs.values[11] = float(gyro[1])
+        vs.values[12] = float(gyro[2])
+        out.states.append(vs)
+
+        self._robot_state_pub.publish(out)
+
+    def _cmd_vel_callback(self, msg):
+        out = TwistStamped()
+        out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = "base_link"
+        out.twist = msg
+        self._ref_twist_pub.publish(out)
+
+
+def main():
+    rclpy.init()
+    node = B2WStateConverter()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
